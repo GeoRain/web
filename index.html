@@ -5,6 +5,714 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>HyperLink</title>
 <style>
+  *{box-sizing:border-box}
+  html,body{margin:0;background:#050608}
+  body{color:#dceef2;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;overflow-x:hidden}
+  #c{display:block;width:100vw;height:100vh}
+
+  .scroll-hint{
+    position:absolute;left:50%;bottom:34px;transform:translateX(-50%);
+    width:26px;height:26px;pointer-events:none;opacity:.5;
+    animation:bob 1.8s ease-in-out infinite
+  }
+  .scroll-hint::after{
+    content:"";position:absolute;left:7px;top:4px;width:12px;height:12px;
+    border-right:1.5px solid #9ad0de;border-bottom:1.5px solid #9ad0de;
+    transform:rotate(45deg)
+  }
+  @keyframes bob{0%,100%{transform:translate(-50%,0)}50%{transform:translate(-50%,8px)}}
+
+  .contact{
+    min-height:100vh;display:flex;flex-direction:column;justify-content:center;
+    padding:10vh 24px 12vh;
+    background-color:#050608;
+    background-image:
+      linear-gradient(rgba(150,208,222,.035) 1px,transparent 1px),
+      linear-gradient(90deg,rgba(150,208,222,.035) 1px,transparent 1px);
+    background-size:9px 9px;
+  }
+  .contact-inner{width:100%;max-width:680px;margin:0 auto}
+  .contact h2{
+    margin:0 0 6px;font-size:clamp(28px,5vw,46px);font-weight:900;letter-spacing:.06em;
+    color:#e8f7fa
+  }
+  .contact .sub{
+    margin:0 0 38px;font-size:12px;letter-spacing:.32em;text-transform:uppercase;color:#5f8b96
+  }
+  .row{
+    display:flex;align-items:baseline;gap:18px;padding:18px 0;
+    border-top:1px solid rgba(150,208,222,.18)
+  }
+  .row:last-child{border-bottom:1px solid rgba(150,208,222,.18)}
+  .row .key{
+    flex:0 0 84px;font-size:13px;letter-spacing:.14em;color:#6f9aa4;text-transform:uppercase
+  }
+  .row .val{
+    font-size:clamp(15px,2.4vw,19px);color:#cdeaf0;word-break:break-all;text-decoration:none;
+    transition:color .2s
+  }
+  a.val:hover{color:#63c9dc}
+  .foot{margin-top:44px;font-size:11px;letter-spacing:.2em;color:#3f626b}
+</style>
+</head>
+<body>
+<div style="position:relative">
+  <canvas id="c"></canvas>
+  <div class="scroll-hint" aria-hidden="true"></div>
+</div>
+<section class="contact">
+  <div class="contact-inner">
+    <h2>联系方式</h2>
+    <p class="sub">CONTACT / GeoRain</p>
+    <div class="row"><span class="key">QQ</span><span class="val">3631486907</span></div>
+    <div class="row"><span class="key">微信</span><span class="val">codefox_233</span></div>
+    <div class="row"><span class="key">邮箱</span><a class="val" href="mailto:xinyun12345676@163.com">xinyun12345676@163.com</a></div>
+    <div class="row"><span class="key">Github</span><a class="val" href="https://github.com/GeoRain" target="_blank" rel="noopener">https://github.com/GeoRain</a></div>
+  </div>
+</section>
+<script>
+(function(){
+  'use strict';
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d', {alpha:false});
+
+  let W = 0, H = 0, cell = 0, cols = 0, rows = 0, cells = [];
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const CYCLE = 7000;
+  const WIND_START = 0.3, WIND_END = 2.5;   // 风掠过的时间段（秒）
+  const HOLD_END  = 5.0, FADE_END = 5.9;    // 文字停留 / 消散
+  let cycleStart = performance.now();
+
+  const clamp = (v,a,b) => v < a ? a : v > b ? b : v;
+  const ease  = t => t < .5 ? 4*t*t*t : 1 - Math.pow(-2*t+2,3)/2;
+  const lerp  = (a,b,t) => a + (b-a)*t;
+  const mix   = (a,b,t) => [Math.round(lerp(a[0],b[0],t)),Math.round(lerp(a[1],b[1],t)),Math.round(lerp(a[2],b[2],t))];
+  const BG = [5,6,8], LIGHT_A = [178,226,238], LIGHT_B = [238,252,255];
+
+  function drawTitle(o){
+    const fs = Math.min(H*0.24, W*0.80/9*1.3);
+    o.font = `900 ${fs}px "Arial Black","Helvetica Neue",Arial,sans-serif`;
+    if ('letterSpacing' in o) o.letterSpacing = `${fs*0.03}px`;
+    o.textAlign = 'center'; o.textBaseline = 'middle';
+    o.fillStyle = '#000';
+    o.fillText('HyperLink', W/2, H*0.50);
+  }
+
+  // 采样文字：存浮点覆盖率（0~1），边缘格子半透明以抗锯齿
+  function makeMask(){
+    const off = document.createElement('canvas');
+    off.width = W; off.height = H;
+    const o = off.getContext('2d');
+    drawTitle(o);
+    const data = o.getImageData(0,0,W,H).data;
+    const mask = new Float32Array(cols*rows);
+    // 4x4 细采样，覆盖率更精确
+    const N = 4;
+    for (let r=0;r<rows;r++){
+      for (let c=0;c<cols;c++){
+        const x = c*cell, y = r*cell;
+        let sum = 0;
+        for (let i=0;i<N;i++){
+          for (let j=0;j<N;j++){
+            const sx = clamp(Math.floor(x + cell*(i+0.5)/N),0,W-1);
+            const sy = clamp(Math.floor(y + cell*(j+0.5)/N),0,H-1);
+            sum += data[(sy*W+sx)*4+3];
+          }
+        }
+        const cov = sum/(N*N)/255;
+        // 轻微拉伸：实心更实、边缘保留过渡
+        mask[r*cols+c] = clamp((cov-0.12)/0.76,0,1);
+      }
+    }
+    return mask;
+  }
+
+  function build(){
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.round(W*dpr); canvas.height = Math.round(H*dpr);
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+
+    cell = Math.max(5, Math.round(Math.min(W,H)/90));
+    cols = Math.ceil(W/cell); rows = Math.ceil(H/cell);
+
+    const mask = makeMask();
+    cells = [];
+    for (let r=0;r<rows;r++){
+      for (let c=0;c<cols;c++){
+        const ratio = c/Math.max(1,cols-1);
+        cells.push({
+          x:c*cell, y:r*cell, c, r,
+          cover: mask[r*cols+c],
+          base: mix(LIGHT_A, LIGHT_B, ratio)
+        });
+      }
+    }
+  }
+
+  function frame(now){
+    const u = ((now-cycleStart) % CYCLE)/1000;
+    const s = cell;
+
+    // 风的前锋位置：从屏幕左侧外扫到右侧外
+    const wp = clamp((u-WIND_START)/(WIND_END-WIND_START),0,1);
+    const windX = -0.14*W + ease(wp)*1.28*W;
+    const band = Math.max(W*0.035, cell*5);          // 风带宽度（文字渐显范围）
+    const fadeOut = 1 - ease(clamp((u-HOLD_END)/(FADE_END-HOLD_END),0,1));
+    const windActive = u >= WIND_START - 0.05 && u <= WIND_END + 0.25;
+
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = 'rgb('+BG[0]+','+BG[1]+','+BG[2]+')';
+    ctx.fillRect(0,0,W,H);
+    ctx.strokeStyle = 'rgba(255,255,255,1)';
+    ctx.lineWidth = 1;
+
+    for (let i=0;i<cells.length;i++){
+      const cl = cells[i];
+      // 只有被风前缘拂过的列才开始显现，未拂过则保持 0
+      const passed = clamp((windX-cl.x)/band,0,1) * fadeOut;
+      const e = passed * cl.cover;
+
+      // 风经过时格子被吹动，离开后归位
+      let dx = 0, dy = 0;
+      if (windActive){
+        const dist = cl.x - windX;
+        const gust = Math.exp(-(dist*dist)/(band*band*0.55));
+        dx = gust * Math.sin(u*17 + cl.r*0.75) * s*0.75;
+        dy = gust * Math.sin(u*13 + cl.c*0.48) * s*0.4;
+      }
+      const x = cl.x + dx, y = cl.y + dy;
+
+      const gridAlpha = (1-passed) + (1-cl.cover)*passed;
+      if (gridAlpha > 0.02){
+        ctx.globalAlpha = 0.06*gridAlpha;
+        ctx.strokeRect(x+0.5,y+0.5,s-1,s-1);
+      }
+
+      if (e > 0.01){
+        const shimmer = 0.99 + 0.01*Math.sin(u*2.4 + cl.c*0.17);
+        const col = mix(BG, cl.base, ease(e));
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = 'rgb('+Math.round(col[0]*shimmer)+','+Math.round(col[1]*shimmer)+','+Math.round(col[2]*shimmer)+')';
+        const inset = (1-cl.cover)*0.9;
+        ctx.fillRect(x+inset,y+inset,s-2*inset,s-2*inset);
+      }
+    }
+
+    // 气流本体：一条掠过的亮带 + 前缘亮线 + 几道流线
+    if (windActive){
+      const trail = W*0.16;
+      const g = ctx.createLinearGradient(windX-trail,0,windX,0);
+      g.addColorStop(0,'rgba(150,215,238,0)');
+      g.addColorStop(0.7,'rgba(150,215,238,0.05)');
+      g.addColorStop(1,'rgba(200,240,255,0.16)');
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = g;
+      ctx.fillRect(windX-trail,0,trail,H);
+      ctx.fillStyle = 'rgba(220,248,255,0.32)';
+      ctx.fillRect(windX,0,2,H);
+      ctx.strokeStyle = 'rgba(200,240,255,0.2)';
+      ctx.lineWidth = 1;
+      for (let k=0;k<7;k++){
+        const yy = H*(0.12+k*0.13);
+        ctx.beginPath();
+        ctx.moveTo(windX-trail*0.75, yy + Math.sin(u*9+k)*5);
+        ctx.lineTo(windX, yy + Math.sin(u*9+k+1)*2);
+        ctx.stroke();
+      }
+    }
+
+    ctx.globalAlpha = 1;
+    requestAnimationFrame(frame);
+  }
+
+  let rt;
+  window.addEventListener('resize', ()=>{ clearTimeout(rt); rt = setTimeout(build, 120); });
+
+  build();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>HyperLink · GeoRain</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;background:#050608}
+  body{color:#dceef2;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;overflow-x:hidden}
+  #c{display:block;width:100vw;height:100vh}
+
+  .scroll-hint{
+    position:absolute;left:50%;bottom:34px;transform:translateX(-50%);
+    width:26px;height:26px;pointer-events:none;opacity:.5;
+    animation:bob 1.8s ease-in-out infinite
+  }
+  .scroll-hint::after{
+    content:"";position:absolute;left:7px;top:4px;width:12px;height:12px;
+    border-right:1.5px solid #9ad0de;border-bottom:1.5px solid #9ad0de;
+    transform:rotate(45deg)
+  }
+  @keyframes bob{0%,100%{transform:translate(-50%,0)}50%{transform:translate(-50%,8px)}}
+
+  .contact{
+    min-height:100vh;display:flex;flex-direction:column;justify-content:center;
+    padding:10vh 24px 12vh;
+    background-color:#050608;
+    background-image:
+      linear-gradient(rgba(150,208,222,.035) 1px,transparent 1px),
+      linear-gradient(90deg,rgba(150,208,222,.035) 1px,transparent 1px);
+    background-size:9px 9px;
+  }
+  .contact-inner{width:100%;max-width:680px;margin:0 auto}
+  .contact h2{
+    margin:0 0 6px;font-size:clamp(28px,5vw,46px);font-weight:900;letter-spacing:.06em;
+    color:#e8f7fa
+  }
+  .contact .sub{
+    margin:0 0 38px;font-size:12px;letter-spacing:.32em;text-transform:uppercase;color:#5f8b96
+  }
+  .row{
+    display:flex;align-items:baseline;gap:18px;padding:18px 0;
+    border-top:1px solid rgba(150,208,222,.18)
+  }
+  .row:last-child{border-bottom:1px solid rgba(150,208,222,.18)}
+  .row .key{
+    flex:0 0 84px;font-size:13px;letter-spacing:.14em;color:#6f9aa4;text-transform:uppercase
+  }
+  .row .val{
+    font-size:clamp(15px,2.4vw,19px);color:#cdeaf0;word-break:break-all;text-decoration:none;
+    transition:color .2s
+  }
+  a.val:hover{color:#63c9dc}
+  .foot{margin-top:44px;font-size:11px;letter-spacing:.2em;color:#3f626b}
+</style>
+</head>
+<body>
+<div style="position:relative">
+  <canvas id="c"></canvas>
+  <div class="scroll-hint" aria-hidden="true"></div>
+</div>
+<section class="contact">
+  <div class="contact-inner">
+    <h2>联系方式</h2>
+    <p class="sub">CONTACT / GeoRain</p>
+    <div class="row"><span class="key">QQ</span><span class="val">3631486907</span></div>
+    <div class="row"><span class="key">微信</span><span class="val">codefox_233</span></div>
+    <div class="row"><span class="key">邮箱</span><a class="val" href="mailto:xinyun12345676@163.com">xinyun12345676@163.com</a></div>
+    <div class="row"><span class="key">Github</span><a class="val" href="https://github.com/GeoRain" target="_blank" rel="noopener">https://github.com/GeoRain</a></div>
+  </div>
+</section>
+<script>
+(function(){
+  'use strict';
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d', {alpha:false});
+
+  let W = 0, H = 0, cell = 0, cols = 0, rows = 0, cells = [];
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const CYCLE = 7000;
+  const WIND_START = 0.3, WIND_END = 2.5;   // 风掠过的时间段（秒）
+  const HOLD_END  = 5.0, FADE_END = 5.9;    // 文字停留 / 消散
+  let cycleStart = performance.now();
+
+  const clamp = (v,a,b) => v < a ? a : v > b ? b : v;
+  const ease  = t => t < .5 ? 4*t*t*t : 1 - Math.pow(-2*t+2,3)/2;
+  const lerp  = (a,b,t) => a + (b-a)*t;
+  const mix   = (a,b,t) => [Math.round(lerp(a[0],b[0],t)),Math.round(lerp(a[1],b[1],t)),Math.round(lerp(a[2],b[2],t))];
+  const BG = [5,6,8], LIGHT_A = [178,226,238], LIGHT_B = [238,252,255];
+
+  function drawTitle(o){
+    const fs = Math.min(H*0.24, W*0.80/9*1.3);
+    o.font = `900 ${fs}px "Arial Black","Helvetica Neue",Arial,sans-serif`;
+    if ('letterSpacing' in o) o.letterSpacing = `${fs*0.03}px`;
+    o.textAlign = 'center'; o.textBaseline = 'middle';
+    o.fillStyle = '#000';
+    o.fillText('HyperLink', W/2, H*0.50);
+  }
+
+  // 采样文字：存浮点覆盖率（0~1），边缘格子半透明以抗锯齿
+  function makeMask(){
+    const off = document.createElement('canvas');
+    off.width = W; off.height = H;
+    const o = off.getContext('2d');
+    drawTitle(o);
+    const data = o.getImageData(0,0,W,H).data;
+    const mask = new Float32Array(cols*rows);
+    // 4x4 细采样，覆盖率更精确
+    const N = 4;
+    for (let r=0;r<rows;r++){
+      for (let c=0;c<cols;c++){
+        const x = c*cell, y = r*cell;
+        let sum = 0;
+        for (let i=0;i<N;i++){
+          for (let j=0;j<N;j++){
+            const sx = clamp(Math.floor(x + cell*(i+0.5)/N),0,W-1);
+            const sy = clamp(Math.floor(y + cell*(j+0.5)/N),0,H-1);
+            sum += data[(sy*W+sx)*4+3];
+          }
+        }
+        const cov = sum/(N*N)/255;
+        // 轻微拉伸：实心更实、边缘保留过渡
+        mask[r*cols+c] = clamp((cov-0.12)/0.76,0,1);
+      }
+    }
+    return mask;
+  }
+
+  function build(){
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.round(W*dpr); canvas.height = Math.round(H*dpr);
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+
+    cell = Math.max(5, Math.round(Math.min(W,H)/90));
+    cols = Math.ceil(W/cell); rows = Math.ceil(H/cell);
+
+    const mask = makeMask();
+    cells = [];
+    for (let r=0;r<rows;r++){
+      for (let c=0;c<cols;c++){
+        const ratio = c/Math.max(1,cols-1);
+        cells.push({
+          x:c*cell, y:r*cell, c, r,
+          cover: mask[r*cols+c],
+          base: mix(LIGHT_A, LIGHT_B, ratio)
+        });
+      }
+    }
+  }
+
+  function frame(now){
+    const u = ((now-cycleStart) % CYCLE)/1000;
+    const s = cell;
+
+    // 风的前锋位置：从屏幕左侧外扫到右侧外
+    const wp = clamp((u-WIND_START)/(WIND_END-WIND_START),0,1);
+    const windX = -0.14*W + ease(wp)*1.28*W;
+    const band = Math.max(W*0.035, cell*5);          // 风带宽度（文字渐显范围）
+    const fadeOut = 1 - ease(clamp((u-HOLD_END)/(FADE_END-HOLD_END),0,1));
+    const windActive = u >= WIND_START - 0.05 && u <= WIND_END + 0.25;
+
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = 'rgb('+BG[0]+','+BG[1]+','+BG[2]+')';
+    ctx.fillRect(0,0,W,H);
+    ctx.strokeStyle = 'rgba(255,255,255,1)';
+    ctx.lineWidth = 1;
+
+    for (let i=0;i<cells.length;i++){
+      const cl = cells[i];
+      // 只有被风前缘拂过的列才开始显现，未拂过则保持 0
+      const passed = clamp((windX-cl.x)/band,0,1) * fadeOut;
+      const e = passed * cl.cover;
+
+      // 风经过时格子被吹动，离开后归位
+      let dx = 0, dy = 0;
+      if (windActive){
+        const dist = cl.x - windX;
+        const gust = Math.exp(-(dist*dist)/(band*band*0.55));
+        dx = gust * Math.sin(u*17 + cl.r*0.75) * s*0.75;
+        dy = gust * Math.sin(u*13 + cl.c*0.48) * s*0.4;
+      }
+      const x = cl.x + dx, y = cl.y + dy;
+
+      const gridAlpha = (1-passed) + (1-cl.cover)*passed;
+      if (gridAlpha > 0.02){
+        ctx.globalAlpha = 0.06*gridAlpha;
+        ctx.strokeRect(x+0.5,y+0.5,s-1,s-1);
+      }
+
+      if (e > 0.01){
+        const shimmer = 0.99 + 0.01*Math.sin(u*2.4 + cl.c*0.17);
+        const col = mix(BG, cl.base, ease(e));
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = 'rgb('+Math.round(col[0]*shimmer)+','+Math.round(col[1]*shimmer)+','+Math.round(col[2]*shimmer)+')';
+        const inset = (1-cl.cover)*0.9;
+        ctx.fillRect(x+inset,y+inset,s-2*inset,s-2*inset);
+      }
+    }
+
+    // 气流本体：一条掠过的亮带 + 前缘亮线 + 几道流线
+    if (windActive){
+      const trail = W*0.16;
+      const g = ctx.createLinearGradient(windX-trail,0,windX,0);
+      g.addColorStop(0,'rgba(150,215,238,0)');
+      g.addColorStop(0.7,'rgba(150,215,238,0.05)');
+      g.addColorStop(1,'rgba(200,240,255,0.16)');
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = g;
+      ctx.fillRect(windX-trail,0,trail,H);
+      ctx.fillStyle = 'rgba(220,248,255,0.32)';
+      ctx.fillRect(windX,0,2,H);
+      ctx.strokeStyle = 'rgba(200,240,255,0.2)';
+      ctx.lineWidth = 1;
+      for (let k=0;k<7;k++){
+        const yy = H*(0.12+k*0.13);
+        ctx.beginPath();
+        ctx.moveTo(windX-trail*0.75, yy + Math.sin(u*9+k)*5);
+        ctx.lineTo(windX, yy + Math.sin(u*9+k+1)*2);
+        ctx.stroke();
+      }
+    }
+
+    ctx.globalAlpha = 1;
+    requestAnimationFrame(frame);
+  }
+
+  let rt;
+  window.addEventListener('resize', ()=>{ clearTimeout(rt); rt = setTimeout(build, 120); });
+
+  build();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
+!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"><!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>HyperLink · GeoRain</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;background:#050608}
+  body{color:#dceef2;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;overflow-x:hidden}
+  #c{display:block;width:100vw;height:100vh}
+
+  .scroll-hint{
+    position:absolute;left:50%;bottom:34px;transform:translateX(-50%);
+    width:26px;height:26px;pointer-events:none;opacity:.5;
+    animation:bob 1.8s ease-in-out infinite
+  }
+  .scroll-hint::after{
+    content:"";position:absolute;left:7px;top:4px;width:12px;height:12px;
+    border-right:1.5px solid #9ad0de;border-bottom:1.5px solid #9ad0de;
+    transform:rotate(45deg)
+  }
+  @keyframes bob{0%,100%{transform:translate(-50%,0)}50%{transform:translate(-50%,8px)}}
+
+  .contact{
+    min-height:100vh;display:flex;flex-direction:column;justify-content:center;
+    padding:10vh 24px 12vh;
+    background-color:#050608;
+    background-image:
+      linear-gradient(rgba(150,208,222,.035) 1px,transparent 1px),
+      linear-gradient(90deg,rgba(150,208,222,.035) 1px,transparent 1px);
+    background-size:9px 9px;
+  }
+  .contact-inner{width:100%;max-width:680px;margin:0 auto}
+  .contact h2{
+    margin:0 0 6px;font-size:clamp(28px,5vw,46px);font-weight:900;letter-spacing:.06em;
+    color:#e8f7fa
+  }
+  .contact .sub{
+    margin:0 0 38px;font-size:12px;letter-spacing:.32em;text-transform:uppercase;color:#5f8b96
+  }
+  .row{
+    display:flex;align-items:baseline;gap:18px;padding:18px 0;
+    border-top:1px solid rgba(150,208,222,.18)
+  }
+  .row:last-child{border-bottom:1px solid rgba(150,208,222,.18)}
+  .row .key{
+    flex:0 0 84px;font-size:13px;letter-spacing:.14em;color:#6f9aa4;text-transform:uppercase
+  }
+  .row .val{
+    font-size:clamp(15px,2.4vw,19px);color:#cdeaf0;word-break:break-all;text-decoration:none;
+    transition:color .2s
+  }
+  a.val:hover{color:#63c9dc}
+  .foot{margin-top:44px;font-size:11px;letter-spacing:.2em;color:#3f626b}
+</style>
+</head>
+<body>
+<div style="position:relative">
+  <canvas id="c"></canvas>
+  <div class="scroll-hint" aria-hidden="true"></div>
+</div>
+<section class="contact">
+  <div class="contact-inner">
+    <h2>联系方式</h2>
+    <p class="sub">CONTACT / GeoRain</p>
+    <div class="row"><span class="key">QQ</span><span class="val">3631486907</span></div>
+    <div class="row"><span class="key">微信</span><span class="val">codefox_233</span></div>
+    <div class="row"><span class="key">邮箱</span><a class="val" href="mailto:xinyun12345676@163.com">xinyun12345676@163.com</a></div>
+    <div class="row"><span class="key">Github</span><a class="val" href="https://github.com/GeoRain" target="_blank" rel="noopener">https://github.com/GeoRain</a></div>
+  </div>
+</section>
+<script>
+(function(){
+  'use strict';
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d', {alpha:false});
+
+  let W = 0, H = 0, cell = 0, cols = 0, rows = 0, cells = [];
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const CYCLE = 7000;
+  const WIND_START = 0.3, WIND_END = 2.5;   // 风掠过的时间段（秒）
+  const HOLD_END  = 5.0, FADE_END = 5.9;    // 文字停留 / 消散
+  let cycleStart = performance.now();
+
+  const clamp = (v,a,b) => v < a ? a : v > b ? b : v;
+  const ease  = t => t < .5 ? 4*t*t*t : 1 - Math.pow(-2*t+2,3)/2;
+  const lerp  = (a,b,t) => a + (b-a)*t;
+  const mix   = (a,b,t) => [Math.round(lerp(a[0],b[0],t)),Math.round(lerp(a[1],b[1],t)),Math.round(lerp(a[2],b[2],t))];
+  const BG = [5,6,8], LIGHT_A = [178,226,238], LIGHT_B = [238,252,255];
+
+  function drawTitle(o){
+    const fs = Math.min(H*0.24, W*0.80/9*1.3);
+    o.font = `900 ${fs}px "Arial Black","Helvetica Neue",Arial,sans-serif`;
+    if ('letterSpacing' in o) o.letterSpacing = `${fs*0.03}px`;
+    o.textAlign = 'center'; o.textBaseline = 'middle';
+    o.fillStyle = '#000';
+    o.fillText('HyperLink', W/2, H*0.50);
+  }
+
+  // 采样文字：存浮点覆盖率（0~1），边缘格子半透明以抗锯齿
+  function makeMask(){
+    const off = document.createElement('canvas');
+    off.width = W; off.height = H;
+    const o = off.getContext('2d');
+    drawTitle(o);
+    const data = o.getImageData(0,0,W,H).data;
+    const mask = new Float32Array(cols*rows);
+    // 4x4 细采样，覆盖率更精确
+    const N = 4;
+    for (let r=0;r<rows;r++){
+      for (let c=0;c<cols;c++){
+        const x = c*cell, y = r*cell;
+        let sum = 0;
+        for (let i=0;i<N;i++){
+          for (let j=0;j<N;j++){
+            const sx = clamp(Math.floor(x + cell*(i+0.5)/N),0,W-1);
+            const sy = clamp(Math.floor(y + cell*(j+0.5)/N),0,H-1);
+            sum += data[(sy*W+sx)*4+3];
+          }
+        }
+        const cov = sum/(N*N)/255;
+        // 轻微拉伸：实心更实、边缘保留过渡
+        mask[r*cols+c] = clamp((cov-0.12)/0.76,0,1);
+      }
+    }
+    return mask;
+  }
+
+  function build(){
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.round(W*dpr); canvas.height = Math.round(H*dpr);
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+
+    cell = Math.max(5, Math.round(Math.min(W,H)/90));
+    cols = Math.ceil(W/cell); rows = Math.ceil(H/cell);
+
+    const mask = makeMask();
+    cells = [];
+    for (let r=0;r<rows;r++){
+      for (let c=0;c<cols;c++){
+        const ratio = c/Math.max(1,cols-1);
+        cells.push({
+          x:c*cell, y:r*cell, c, r,
+          cover: mask[r*cols+c],
+          base: mix(LIGHT_A, LIGHT_B, ratio)
+        });
+      }
+    }
+  }
+
+  function frame(now){
+    const u = ((now-cycleStart) % CYCLE)/1000;
+    const s = cell;
+
+    // 风的前锋位置：从屏幕左侧外扫到右侧外
+    const wp = clamp((u-WIND_START)/(WIND_END-WIND_START),0,1);
+    const windX = -0.14*W + ease(wp)*1.28*W;
+    const band = Math.max(W*0.035, cell*5);          // 风带宽度（文字渐显范围）
+    const fadeOut = 1 - ease(clamp((u-HOLD_END)/(FADE_END-HOLD_END),0,1));
+    const windActive = u >= WIND_START - 0.05 && u <= WIND_END + 0.25;
+
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = 'rgb('+BG[0]+','+BG[1]+','+BG[2]+')';
+    ctx.fillRect(0,0,W,H);
+    ctx.strokeStyle = 'rgba(255,255,255,1)';
+    ctx.lineWidth = 1;
+
+    for (let i=0;i<cells.length;i++){
+      const cl = cells[i];
+      // 只有被风前缘拂过的列才开始显现，未拂过则保持 0
+      const passed = clamp((windX-cl.x)/band,0,1) * fadeOut;
+      const e = passed * cl.cover;
+
+      // 风经过时格子被吹动，离开后归位
+      let dx = 0, dy = 0;
+      if (windActive){
+        const dist = cl.x - windX;
+        const gust = Math.exp(-(dist*dist)/(band*band*0.55));
+        dx = gust * Math.sin(u*17 + cl.r*0.75) * s*0.75;
+        dy = gust * Math.sin(u*13 + cl.c*0.48) * s*0.4;
+      }
+      const x = cl.x + dx, y = cl.y + dy;
+
+      const gridAlpha = (1-passed) + (1-cl.cover)*passed;
+      if (gridAlpha > 0.02){
+        ctx.globalAlpha = 0.06*gridAlpha;
+        ctx.strokeRect(x+0.5,y+0.5,s-1,s-1);
+      }
+
+      if (e > 0.01){
+        const shimmer = 0.99 + 0.01*Math.sin(u*2.4 + cl.c*0.17);
+        const col = mix(BG, cl.base, ease(e));
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = 'rgb('+Math.round(col[0]*shimmer)+','+Math.round(col[1]*shimmer)+','+Math.round(col[2]*shimmer)+')';
+        const inset = (1-cl.cover)*0.9;
+        ctx.fillRect(x+inset,y+inset,s-2*inset,s-2*inset);
+      }
+    }
+
+    // 气流本体：一条掠过的亮带 + 前缘亮线 + 几道流线
+    if (windActive){
+      const trail = W*0.16;
+      const g = ctx.createLinearGradient(windX-trail,0,windX,0);
+      g.addColorStop(0,'rgba(150,215,238,0)');
+      g.addColorStop(0.7,'rgba(150,215,238,0.05)');
+      g.addColorStop(1,'rgba(200,240,255,0.16)');
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = g;
+      ctx.fillRect(windX-trail,0,trail,H);
+      ctx.fillStyle = 'rgba(220,248,255,0.32)';
+      ctx.fillRect(windX,0,2,H);
+      ctx.strokeStyle = 'rgba(200,240,255,0.2)';
+      ctx.lineWidth = 1;
+      for (let k=0;k<7;k++){
+        const yy = H*(0.12+k*0.13);
+        ctx.beginPath();
+        ctx.moveTo(windX-trail*0.75, yy + Math.sin(u*9+k)*5);
+        ctx.lineTo(windX, yy + Math.sin(u*9+k+1)*2);
+        ctx.stroke();
+      }
+    }
+
+    ctx.globalAlpha = 1;
+    requestAnimationFrame(frame);
+  }
+
+  let rt;
+  window.addEventListener('resize', ()=>{ clearTimeout(rt); rt = setTimeout(build, 120); });
+
+  build();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
+
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>HyperLink</title>
+<style>
   html,body{margin:0;height:100%;background:#050608;overflow:hidden}
   canvas{display:block;width:100vw;height:100vh}
 </style>
