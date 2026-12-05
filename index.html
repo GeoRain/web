@@ -1,79 +1,148 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GeoRain</title>
-  <link rel="stylesheet" href="style.css" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;700&family=Roboto:wght@300;400;500;700&family=Roboto+Mono:wght@400;500&family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet" />
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>HyperLink · 片头动画</title>
+<style>
+  html,body{margin:0;height:100%;background:#050608;overflow:hidden}
+  canvas{display:block;width:100vw;height:100vh}
+</style>
 </head>
 <body>
-  <div class="progress-bar" id="progressBar"></div>
+<canvas id="c"></canvas>
+<script>
+(function(){
+  'use strict';
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d', {alpha:false});
 
-  <main class="main-content">
-    <section class="hero">
-      <h1 class="hero-title">
-        <span class="hero-greet">Hello, I'm</span>
-        <span class="hero-name">
-          <span class="name-char g">G</span><!--
-       --><span class="name-char e1">e</span><!--
-       --><span class="name-char o">o</span><!--
-       --><span class="name-char r">R</span><!--
-       --><span class="name-char a">a</span><!--
-       --><span class="name-char i">i</span><!--
-       --><span class="name-char n">n</span>
-        </span>
-      </h1>
-      <p class="hero-sub">思考、构建、分享。</p>
-    </section>
+  let W = 0, H = 0, cell = 0, cols = 0, rows = 0, cells = [];
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const CYCLE = 7000;
+  let cycleStart = performance.now();
 
-    <section class="contact">
-      <h2 class="section-title">联系方式</h2>
-      <div class="contact-grid">
-        <a class="contact-item" href="javascript:void(0)" data-copy="3631486907" title="点击复制 QQ">
-          <span class="contact-icon">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-          </span>
-          <span class="contact-label">QQ</span>
-          <span class="contact-value">3631486907</span>
-          <span class="contact-hint">点击复制</span>
-        </a>
-        <a class="contact-item" href="mailto:xinyun12345676@163.com">
-          <span class="contact-icon">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 4L12 13 2 4"/></svg>
-          </span>
-          <span class="contact-label">邮箱</span>
-          <span class="contact-value">xinyun12345676@163.com</span>
-          <span class="contact-hint">发送邮件</span>
-        </a>
-        <a class="contact-item" href="javascript:void(0)" data-copy="codefox_233" title="点击复制微信号">
-          <span class="contact-icon">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M20 12a8 8 0 00-16 0v3l-1 3h18l-1-3v-3z"/><circle cx="8" cy="12" r="1"/><circle cx="16" cy="12" r="1"/></svg>
-          </span>
-          <span class="contact-label">微信</span>
-          <span class="contact-value">codefox_233</span>
-          <span class="contact-hint">点击复制</span>
-        </a>
-        <div class="contact-item">
-          <span class="contact-icon">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="10"/></svg>
-          </span>
-          <span class="contact-label">Xbox</span>
-          <span class="contact-value">GeoRainP</span>
-          <span class="contact-hint">添加好友</span>
-        </div>
-      </div>
-    </section>
-  </main>
+  const clamp = (v,a,b) => v < a ? a : v > b ? b : v;
+  const ease  = t => t < .5 ? 4*t*t*t : 1 - Math.pow(-2*t+2,3)/2;
+  const lerp  = (a,b,t) => a + (b-a)*t;
+  const mix   = (a,b,t) => [Math.round(lerp(a[0],b[0],t)),Math.round(lerp(a[1],b[1],t)),Math.round(lerp(a[2],b[2],t))];
+  const BG = [5,6,8], LIGHT_A = [150,208,222], LIGHT_B = [225,246,250];
 
-  <button class="theme-fab" id="themeToggle" aria-label="切换主题">
-    <svg class="icon-sun" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
-    <svg class="icon-moon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
-  </button>
+  function drawTitle(o){
+    const fs = Math.min(H*0.20, W*0.72/9*1.25);
+    o.font = `900 ${fs}px "Arial Black","Helvetica Neue",Arial,sans-serif`;
+    if ('letterSpacing' in o) o.letterSpacing = `${fs*0.03}px`;
+    o.textAlign = 'center'; o.textBaseline = 'middle';
+    o.fillStyle = '#000';
+    o.fillText('HyperLink', W/2, H*0.50);
+  }
 
-  <script src="script.js"></script>
-  <script src="https://keepandroidopen.org/banner.js"></script>
+  // 采样文字，得到每张网格是否属于字形
+  function makeMask(drawFn){
+    const off = document.createElement('canvas');
+    off.width = W; off.height = H;
+    const o = off.getContext('2d');
+    drawFn(o);
+    const data = o.getImageData(0,0,W,H).data;
+    const mask = new Uint8Array(cols*rows);
+    const samples = [[.5,.5],[.25,.25],[.75,.25],[.25,.75],[.75,.75]];
+    for (let r=0;r<rows;r++){
+      for (let c=0;c<cols;c++){
+        const x = c*cell, y = r*cell;
+        let sum = 0;
+        for (let k=0;k<samples.length;k++){
+          const sx = clamp(Math.floor(x+cell*samples[k][0]),0,W-1);
+          const sy = clamp(Math.floor(y+cell*samples[k][1]),0,H-1);
+          sum += data[(sy*W+sx)*4+3];
+        }
+        mask[r*cols+c] = sum/samples.length/255 > 0.45 ? 1 : 0;
+      }
+    }
+    return mask;
+  }
+
+  function build(){
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.round(W*dpr); canvas.height = Math.round(H*dpr);
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+
+    cell = Math.max(5, Math.round(Math.min(W,H)/90));
+    cols = Math.ceil(W/cell); rows = Math.ceil(H/cell);
+
+    const mask = makeMask(drawTitle);
+    cells = [];
+    for (let r=0;r<rows;r++){
+      for (let c=0;c<cols;c++){
+        const ratio = c/Math.max(1,cols-1);
+        cells.push({
+          x:c*cell, y:r*cell, c, r,
+          inside: mask[r*cols+c],
+          base: mix(LIGHT_A, LIGHT_B, ratio),
+          delay:  ratio*0.80 + Math.random()*0.16,
+          delay2: (1-ratio)*0.50 + Math.random()*0.14
+        });
+      }
+    }
+  }
+
+  function frame(now){
+    const u = ((now-cycleStart) % CYCLE)/1000;
+    const s = cell;
+
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = 'rgb('+BG[0]+','+BG[1]+','+BG[2]+')';
+    ctx.fillRect(0,0,W,H);
+    ctx.strokeStyle = 'rgba(255,255,255,1)';
+    ctx.lineWidth = 1;
+
+    // 片头扫描线
+    if (u < 1.8){
+      const sy = ease(clamp(u/1.8,0,1))*H;
+      const g = ctx.createLinearGradient(0,sy-26,0,sy+3);
+      g.addColorStop(0,'rgba(255,255,255,0)');
+      g.addColorStop(1,'rgba(255,255,255,0.075)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0,sy-26,W,29);
+      ctx.fillStyle = 'rgba(210,240,250,0.16)';
+      ctx.fillRect(0,sy,W,1);
+    }
+
+    const strength = ease(clamp((u-0.5)/1.6,0,1)) * (1-ease(clamp((u-5.0)/1.1,0,1)));
+
+    for (let i=0;i<cells.length;i++){
+      const cl = cells[i], x = cl.x, y = cl.y;
+      let e = 0;
+      if (cl.inside){
+        const rin  = clamp((u-0.5-cl.delay)/0.95,0,1);
+        const rout = clamp((u-5.0-cl.delay2)/0.85,0,1);
+        e = ease(rin)*(1-ease(rout));
+      }
+
+      const gridAlpha = cl.inside ? (1-e) : (1-strength);
+      if (gridAlpha > 0.02){
+        ctx.globalAlpha = 0.06*gridAlpha;
+        ctx.strokeRect(x+0.5,y+0.5,s-1,s-1);
+      }
+
+      if (e > 0.01){
+        const shimmer = 0.985 + 0.015*Math.sin(u*2.4 + cl.c*0.17);
+        const col = mix(BG, cl.base, ease(e));
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = 'rgb('+Math.round(col[0]*shimmer)+','+Math.round(col[1]*shimmer)+','+Math.round(col[2]*shimmer)+')';
+        const inset = (1-e)*0.9;
+        ctx.fillRect(x+inset,y+inset,s-2*inset,s-2*inset);
+      }
+    }
+    ctx.globalAlpha = 1;
+    requestAnimationFrame(frame);
+  }
+
+  let rt;
+  window.addEventListener('resize', ()=>{ clearTimeout(rt); rt = setTimeout(build, 120); });
+
+  build();
+  requestAnimationFrame(frame);
+})();
+</script>
 </body>
 </html>
